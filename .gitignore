@@ -1,0 +1,58 @@
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Python cache / build artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Environments
+.env
+.venv/
+venv/
+env/
+
+# Datasets and generated data
+datasets/
+results/
+logs/
+experiments/
+
+# Model checkpoints and exported experiment artifacts
+*.pth
+*.pt
+*.onnx
+*.engine
+*.ckpt
+exported_int8_params/
+exported_quant_params/
+exported_quant_params_txt/
+all_activations_int.txt
+model_params_full_report.txt
+
+# Runtime outputs
+*.log
+output.txt
+demo_outputs/
+full_fixed_outputs/
+full_fixed_outputs_*/
+compare_fixed*/
+compare_reference*/
+
+# Keep shell scripts trackable by default; ignore only local scratch scripts
+*.local.sh
+
+# Fixed-point comparison reports
+compare_report*.json
+
+# Quant experiment outputs
+experiments_quant/
+ptq_train_log/

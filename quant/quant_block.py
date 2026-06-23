@@ -1,0 +1,81 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from quant.quant_layer import QuantModule, UniformAffineQuantizer, StraightThrough
+
+
+
+
+class BaseQuantBlock(nn.Module):
+    """
+    Base implementation of block structures for all networks.
+    Due to the branch architecture, we have to perform activation function
+    and quantization after the elemental-wise add operation, therefore, we
+    put this part in this class.
+    """
+    def __init__(self, act_quant_params: dict = {}):
+        super().__init__()
+        self.use_weight_quant = False
+        self.use_act_quant = False
+        # initialize quantizer
+
+        self.act_quantizer = UniformAffineQuantizer(**act_quant_params)
+        self.activation_function = StraightThrough()
+
+        self.ignore_reconstruction = False
+
+    def set_quant_state(self, weight_quant: bool = False, act_quant: bool = False):
+        # setting weight quantization here does not affect actual forward pass
+        self.use_weight_quant = weight_quant
+        self.use_act_quant = act_quant
+        for m in self.modules():
+            if isinstance(m, QuantModule):
+                m.set_quant_state(weight_quant, act_quant)
+
+class NAFQuantBlock(BaseQuantBlock):
+    """
+    Implementation of Quantized BasicBlock used in ResNet-18 and ResNet-34.
+    """
+    def __init__(self, NAFBlock, weight_quant_params: dict = {}, act_quant_params: dict = {},wq_ln_params: dict ={}):
+        super().__init__(act_quant_params)
+        self.conv1 = QuantModule(NAFBlock.conv1, weight_quant_params, act_quant_params)
+        self.conv2 = QuantModule(NAFBlock.conv2, weight_quant_params, act_quant_params)
+        self.conv3 = QuantModule(NAFBlock.conv3, weight_quant_params, act_quant_params)
+        self.sg = NAFBlock.sg
+        
+        self.sca = nn.Sequential(
+            NAFBlock.sca[0],                                                          #avgpool2d
+            QuantModule(NAFBlock.sca[1], weight_quant_params, act_quant_params)       #conv2d
+        )
+        
+        self.conv4 = QuantModule(NAFBlock.conv4, weight_quant_params, act_quant_params)
+        self.conv5 = QuantModule(NAFBlock.conv5, weight_quant_params, act_quant_params)
+        self.norm1 = QuantModule(NAFBlock.norm1, wq_ln_params,        act_quant_params)
+        self.norm2 = QuantModule(NAFBlock.norm2, wq_ln_params,        act_quant_params)
+        self.dropout1 = NAFBlock.dropout1
+        self.dropout2 = NAFBlock.dropout2
+        self.beta  = QuantModule(NAFBlock.beta , weight_quant_params,act_quant_params,disable_act_quant=True)
+        self.gamma = QuantModule(NAFBlock.gamma, weight_quant_params,act_quant_params,disable_act_quant=True) 
+
+    def forward(self, inp):
+        x = inp
+
+        x = self.norm1(x)
+
+        x = self.conv1(x)
+        x = self.conv2(x)  #深度卷积
+        x = self.sg(x)  
+        x = x * self.sca(x)
+        x = self.conv3(x)  #点卷积
+
+        x = self.dropout1(x)
+
+        y = inp + x * self.beta(x)
+        x = self.conv4(self.norm2(y))
+        x = self.sg(x)
+        x = self.conv5(x)
+
+        x = self.dropout2(x)
+
+        return y + x * self.gamma(x)
