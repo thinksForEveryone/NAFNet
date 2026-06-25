@@ -233,6 +233,12 @@ def pixel_unshuffle(x, scale):
     return x_view.permute(0, 1, 3, 5, 2, 4).reshape(b, out_channel, h, w)
 
 
+
+
+# def acc_quant(x, weight):
+
+#     return x[0] + weight*x[1]
+
 # class DCNv2Pack(ModulatedDeformConvPack):
 #     """Modulated deformable conv for deformable alignment.
 #
@@ -259,7 +265,70 @@ def pixel_unshuffle(x, scale):
 #         return modulated_deform_conv(x, offset, mask, self.weight, self.bias,
 #                                      self.stride, self.padding, self.dilation,
 #                                      self.groups, self.deformable_groups)
+# def round_ste(x):
+#     return (x.round() - x).detach() + x
 
+# def _round(x, ste=True):
+#     return round_ste(x) if ste else x.round()
+
+# def acc_quant(x, scale_1, qmax, ste=True):
+#     max_activation = scale_1 * qmax
+#     mask_R1 = (x > -max_activation / 4) & (x < max_activation / 4)
+#     mask_R2 = ~mask_R1
+#     q = mask_R2 * (x / scale_1) + mask_R1 * (x / (scale_1 / 4))
+#     q = torch.clamp(_round(q, ste), -qmax, qmax)
+#     return q, mask_R1
+
+# def acc_dequant(x_int, scale, mask_inner):
+#     mask_outer = ~mask_inner
+#     return mask_outer * (x_int * scale) + mask_inner * (x_int * (scale / 4))
+
+# # def acc_adjust_delta(x_int, mask_inner, inner_scale, outer_scale, ste=True):
+# #     mask_outer = ~mask_inner
+# #     out = mask_outer * (x_int * inner_scale / outer_scale) + \
+# #           mask_inner * (x_int * (inner_scale / 4) / outer_scale)
+# #     return _round(out, ste)
+
+# def add_requant(x, weight,n_level,res_module,main_module): #use main_module's act_delta to become the add‘s act delta
+#     res_line, main_line = x
+#     scale_2 = main_module.act_quantizer.delta
+#     action1 = scale_2 is None   #weight quanting not act quant yet => no act_delta
+#     action2 = weight  is None    #outside jump-connect
+#     if action1 and not action2:  #weight quanting
+#         return res_line + main_line*weight
+#     elif action1 and action2:
+#         return res_line + main_line
+#     #act quanting
+#     elif not action1 and action2:   # use scale_1
+#         # return res_line + main_line
+#         # scale_1 = 1/127
+#         qmax = n_level // 2 - 1
+
+#         q,mask = acc_quant(res_line + main_line,scale_1,qmax)
+#         return acc_dequant(q, scale_1, mask)
+#         # res_int = torch.clamp(_round(res_line / scale_1), -qmax, qmax)  # 单层
+#         # res_scale_4 = res_int * 4
+#         # #还原成整数
+#         # main_int,mask_main  = acc_quant(main_line, scale_2, qmax)
+#         # #调整对齐delta/4 域, 必须把两个支线的内外层都调整到同一个scale下，才能进行相加
+#         # main_scale_4 = acc_adjust_delta(main_int,mask_main,scale_2,scale_1/4)
+
+#         # sum_int = res_scale_4 + main_scale_4
+#         # mask_inner = sum_int.abs() < qmax
+#     else:
+#         # return res_line + main_line*weight
+#                                 # use scale_2
+#         # scale_1 = res_module.act_quantizer.delta
+#         qmax = n_level // 2 - 1
+#         #还原成整数
+#         q, mask = acc_quant(res_line+main_line*weight, scale_2, qmax)
+#         # main_int,mask_main  = acc_quant(main_line, scale_2, qmax)
+#         #调整对齐delta/4 域, 必须把两个支线的内外层都调整到同一个scale下，才能进行相加
+#         # res_scale_4  = acc_adjust_delta(res_int, mask_res, scale_1,scale_2/4)
+#         # main_scale_4 = acc_adjust_delta(main_int,mask_main,scale_2,scale_2/4)
+#         # sum_int = res_scale_4+_round(main_scale_4*weight)
+#         # mask_inner = sum_int.abs() < qmax
+#         return acc_dequant(q, scale_2, mask)
 
 class LayerNormFunction(torch.autograd.Function):
 
@@ -272,7 +341,7 @@ class LayerNormFunction(torch.autograd.Function):
         y = (x - mu) / (var + eps).sqrt()
         ctx.save_for_backward(y, var, weight)
         y = weight.view(1, C, 1, 1) * y + bias.view(1, C, 1, 1)
- 
+
         return y
 
     @staticmethod

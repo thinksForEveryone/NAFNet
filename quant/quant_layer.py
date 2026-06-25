@@ -28,7 +28,7 @@ def lp_loss(pred, tgt, p=2.0, reduction='none'):
         return (pred-tgt).abs().pow(p).sum(1).mean()
     else:
         return (pred-tgt).abs().pow(p).mean()
-    
+
 # weight/act quant class:
 #n_bits symmetric channel_wise scale_method leaf_param
 class UniformAffineQuantizer(nn.Module):
@@ -39,7 +39,7 @@ class UniformAffineQuantizer(nn.Module):
 
         self.layer_name = None
         self.export_mode = False
-        
+
         self.n_levels = 2 ** self.n_bits
         self.delta = None
         # 对称量化不需要 zero_point
@@ -67,7 +67,7 @@ class UniformAffineQuantizer(nn.Module):
 
 
         # x_int = round_ste(x / self.delta)
-        if self.leaf_param: 
+        if self.leaf_param:
             max_activation = self.delta*(self.n_levels//2-1)
             mask_R1 =  (x > -max_activation / 4) & (x < max_activation / 4)
             mask_R2 = ~mask_R1
@@ -156,7 +156,7 @@ class UniformAffineQuantizer(nn.Module):
         x_quant = torch.clamp(x_int + zero_point, 0, self.n_levels - 1)
         x_float_q = (x_quant - zero_point) * delta
         return x_float_q
-    
+
     def quantize_symmetric(self, x, absmax):
         """对称量化"""
         delta = absmax / (self.n_levels // 2 - 1)  # 127 for 8-bit
@@ -180,10 +180,16 @@ class UniformAffineQuantizer(nn.Module):
 
 
 class QuantModule(nn.Module):
-    def __init__(self, org_module:Union[nn.Conv2d, LayerNorm2d,torch.Tensor],weight_quant_params:dict={},
+    def __init__(self, org_module:Union[nn.Conv2d, LayerNorm2d, dict],weight_quant_params:dict={},
                 act_quant_params:dict={},disable_act_quant:bool=False,first_flag:bool=False):
         super(QuantModule, self).__init__()
         self.first_flag = first_flag
+
+
+        # initalize quantizer
+        self.weight_quantizer = UniformAffineQuantizer(**weight_quant_params)
+        self.act_quantizer = UniformAffineQuantizer(**act_quant_params)
+
         # only can quant conv2d or linear
         if isinstance(org_module, nn.Conv2d):
             self.mode = 'conv2d'
@@ -194,90 +200,101 @@ class QuantModule(nn.Module):
             self.mode = 'LayerNorm2d'
             self.fwd_kwargs = dict(eps=org_module.eps)
             self.fwd_funcs = F.layer_norm
-        elif isinstance(org_module, nn.Parameter):
-            self.mode = 'param'
+
+        elif isinstance(org_module, dict):
+            self.mode = 'add'
         else:
             raise ValueError(f"Unsupported module type: {type(org_module)}")
-        
-        if isinstance(org_module, nn.Parameter): ##if module = beta gamma
-            self.weight = org_module
-            self.org_weight = org_module.data.clone()  # backup
-        else:  
+
+        if isinstance(org_module, dict): ##if module = beta gamma
+            if org_module.get("weight_param", None) is not None:
+                self.weight = org_module["weight_param"]
+                self.org_weight = org_module["weight_param"].data.clone()  # backup
+            else: #inp + ending
+                self.weight = None
+                self.org_weight = None
+
+        else:
             self.weight = org_module.weight
             self.org_weight = org_module.weight.data.clone()  # backup
 
         # self.weight = org_module.weight
         # self.org_weight = org_module.weight.data.clone() # backup
 
-        if isinstance(org_module, nn.Parameter): ##if module = beta gamma
+        if isinstance(org_module, dict): ##if module = beta gamma
             self.bias = None
-            self.org_bias = None 
+            self.org_bias = None
         elif org_module.bias is not None:
             self.bias = org_module.bias
             self.org_bias = org_module.bias.data.clone()
         else:
             self.bias = None
             self.org_bias = None
-        
+
         self.use_weight_quant = False
         self.use_act_quant = False
         self.disable_act_quant = disable_act_quant
 
-        # initalize quantizer
-        self.weight_quantizer = UniformAffineQuantizer(**weight_quant_params)
- 
 
-        self.act_quantizer = UniformAffineQuantizer(**act_quant_params)
         self.activation_function = StraightThrough()
-        
+
         self.ignore_reconstruction = False #dont know whats mean
-        
-        if not isinstance(org_module, nn.Parameter):
+
+        if not isinstance(org_module, dict):
             self.extra_repr = org_module.extra_repr
 
     def forward(self, input:torch.Tensor):
-        device = input.device
+        if isinstance(input, torch.Tensor):
+            device = input.device
+        else:
+            device = input[0].device
         #first activation quant (intro)
         # if self.use_act_quant and self.first_flag:
         #     input = self.act_quantizer(input)
 
         # weight quants
-        if self.use_weight_quant:
-            weight = self.weight_quantizer(self.weight).to(device)
-            bias = self.bias.to(device) if self.bias is not None else None
+        if self.weight is not None:   ## outside--> intro+ending=>add  weight=None
+            if self.use_weight_quant:
+                weight = self.weight_quantizer(self.weight).to(device)
+                bias = self.bias.to(device) if self.bias is not None else None
+            else:
+                weight = self.org_weight.to(device)
+                bias = self.org_bias.to(device) if self.org_bias is not None else None
         else:
-            weight = self.org_weight.to(device)
-            bias = self.org_bias.to(device) if self.org_bias is not None else None
-            
+            weight = self.weight
         if self.mode == 'LayerNorm2d':
             x = input.permute(0, 2, 3, 1)
             out = self.fwd_funcs(x, (weight.shape[0],), weight, bias, self.fwd_kwargs['eps'])
-            out = out.permute(0, 3, 1, 2) 
+            out = out.permute(0, 3, 1, 2)
+        ############# n_level=256 ########################
+        elif self.mode == "add":  ##beta gamma
+            res_line, main_line = input
+            if weight is None:
+                out = res_line + main_line
+            else:
+                out = res_line + main_line * weight
 
-        elif self.mode == 'param':  ##beta gamma 
-            out = weight
-
-        else:
-            out = self.fwd_funcs(input,weight,bias,**self.fwd_kwargs)
+        else:  # conv
+            out = self.fwd_funcs(input, weight, bias, **self.fwd_kwargs)
 
         if self.disable_act_quant:
             return out
         # out_activation quant
         if self.use_act_quant:
             out = self.act_quantizer(out)
-        return out   
+        return out
     # set state ==> weight/act quant
-    def set_quant_state(self, weight_quant: bool = False, act_quant: bool = False,inference_enable=False):
+    def set_quant_state(self, weight_quant: bool = False, act_quant: bool = False):
         self.use_weight_quant = weight_quant
-        self.use_act_quant = act_quant   
-        if inference_enable:
-            self.weight_quantizer = AdaRoundQuantizer(uaq=self.weight_quantizer, round_mode='learned_hard_sigmoid',
-                                                    weight_tensor=self.org_weight.data)
-            self.weight_quantizer.soft_targets = True 
-                        
+        self.use_act_quant = act_quant
+        # if inference_enable:
+        #     self.weight_quantizer = AdaRoundQuantizer(uaq=self.weight_quantizer, round_mode='learned_hard_sigmoid',
+        #                                             weight_tensor=self.org_weight.data)
+        #     self.weight_quantizer.soft_targets = False
 
 
 
 
 
-        
+
+

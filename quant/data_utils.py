@@ -5,6 +5,24 @@ from quant.quant_model import QuantModel
 from quant.quant_block import BaseQuantBlock
 
 
+def detach_tree(x):
+    if isinstance(x, (list, tuple)):
+        return [detach_tree(v) for v in x]
+    return x.detach()
+
+
+def cpu_tree(x):
+    if isinstance(x, (list, tuple)):
+        return [cpu_tree(v) for v in x]
+    return x.cpu()
+
+
+def to_device_tree(x, device):
+    if isinstance(x, (list, tuple)):
+        return [to_device_tree(v, device) for v in x]
+    return x.to(device)
+
+
 def save_inp_oup_data(model: QuantModel, layer: Union[QuantModule, BaseQuantBlock], cali_data,
                       asym: bool = False, act_quant: bool = False, batch_size: int = 1, keep_gpu: bool = True):
     """
@@ -29,7 +47,7 @@ def save_inp_oup_data(model: QuantModel, layer: Union[QuantModule, BaseQuantBloc
         # 原有逻辑：处理 tensor
         for i in range(int(cali_data.size(0) / batch_size)):
             cur_inp, cur_out = get_inp_out(cali_data[i * batch_size:(i + 1) * batch_size])
-            cached_batches.append((cur_inp.cpu(), cur_out.cpu()))
+            cached_batches.append((cpu_tree(cur_inp), cur_out.cpu()))
     else:
         # 新逻辑：处理 generator/iterator（分批加载）
         for batch_data in cali_data:
@@ -37,21 +55,28 @@ def save_inp_oup_data(model: QuantModel, layer: Union[QuantModule, BaseQuantBloc
             if batch_data.size(0) <= batch_size:
                 # 如果 batch 大小合适，直接处理
                 cur_inp, cur_out = get_inp_out(batch_data)
-                cached_batches.append((cur_inp.cpu(), cur_out.cpu()))
+                cached_batches.append((cpu_tree(cur_inp), cur_out.cpu()))
             else:
                 # 如果 batch 太大，需要分割
                 for i in range(int(batch_data.size(0) / batch_size)):
                     cur_inp, cur_out = get_inp_out(batch_data[i * batch_size:(i + 1) * batch_size])
-                    cached_batches.append((cur_inp.cpu(), cur_out.cpu()))
-            
+                    cached_batches.append((cpu_tree(cur_inp), cur_out.cpu()))
+
             # 及时清理 GPU 缓存
             torch.cuda.empty_cache()
 
-    cached_inps = torch.cat([x[0] for x in cached_batches])
+    first_inp = cached_batches[0][0]
+    if isinstance(first_inp, (list, tuple)):
+        cached_inps = [
+            torch.cat([batch_inp[i] for batch_inp, _ in cached_batches])
+            for i in range(len(first_inp))
+        ]
+    else:
+        cached_inps = torch.cat([x[0] for x in cached_batches])
     cached_outs = torch.cat([x[1] for x in cached_batches])
     torch.cuda.empty_cache()
     if keep_gpu:
-        cached_inps = cached_inps.to(device)
+        cached_inps = to_device_tree(cached_inps, device)
         cached_outs = cached_outs.to(device)
     return cached_inps, cached_outs
 
@@ -95,7 +120,7 @@ def save_grad_data(model: QuantModel, layer: Union[QuantModule, BaseQuantBlock],
                 for i in range(int(batch_data.size(0) / batch_size)):
                     cur_grad = get_grad(batch_data[i * batch_size:(i + 1) * batch_size])
                     cached_batches.append(cur_grad.cpu())
-            
+
             # 及时清理 GPU 缓存
             torch.cuda.empty_cache()
 
@@ -174,7 +199,7 @@ class GetLayerInpOut:
         self.layer.set_quant_state(True, self.act_quant)
         self.model.train()
 
-        return self.data_saver.input_store[0].detach(), self.data_saver.output_store.detach()
+        return detach_tree(self.data_saver.input_store[0]), self.data_saver.output_store.detach()
 
 
 class GradSaverHook:

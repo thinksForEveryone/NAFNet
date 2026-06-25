@@ -64,6 +64,7 @@ def block_reconstruction(model: QuantModel, block: BaseQuantBlock, cali_data: to
             if isinstance(module, QuantModule):
                 if module.act_quantizer.delta is not None:
                     opt_params += [module.act_quantizer.delta]
+        opt_params = list({id(p): p for p in opt_params}.values())
         optimizer = torch.optim.Adam(opt_params, lr=lr)
         scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=iters, eta_min=0.)
 

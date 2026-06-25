@@ -71,8 +71,16 @@ def layer_reconstruction(model: QuantModel, layer: QuantModule, cali_data: torch
         cached_grads = None
     device = 'cuda'
     for i in range(iters):
-        idx = torch.randperm(cached_inps.size(0))[:batch_size]
-        cur_inp = cached_inps[idx]
+        if isinstance(cached_inps, (list, tuple)):
+            n_cached = cached_inps[0].size(0)
+        else:
+            n_cached = cached_inps.size(0)
+
+        idx = torch.randperm(n_cached, device=cached_outs.device)[:batch_size]
+        if isinstance(cached_inps, (list, tuple)):
+            cur_inp = [x[idx] for x in cached_inps]
+        else:
+            cur_inp = cached_inps[idx]
         cur_out = cached_outs[idx]
         cur_grad = cached_grads[idx] if opt_mode != 'mse' else None
 

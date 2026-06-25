@@ -46,64 +46,64 @@ def validate_quant(model, dataloader, num_batches=None):
     """
     model.eval()
     device = next(model.parameters()).device
-    
+
     total_psnr = 0.0
     total_ssim = 0.0
     count = 0
-    
+
     # 1. 计算进度条的总长度
     # 如果指定了 num_batches，总长度就是 num_batches
     # 否则就是 dataloader 的总长度
     total_iters = len(dataloader)
     if num_batches is not None:
         total_iters = min(total_iters, num_batches)
-    
+
     print(f"正在计算 PSNR/SSIM (快速模式)...")
-    
+
     # 2. 创建进度条对象
     # desc: 进度条左边的文字
     # unit: 单位
     pbar = tqdm(enumerate(dataloader), total=total_iters, desc="Validating", unit="batch")
-    
+
     with torch.no_grad():
         for idx, val_data in pbar:
             # 这里的 idx >= total_iters 判断要根据实际 total 来
             if num_batches is not None and idx >= num_batches:
                 break
-            
+
             # --- 数据准备 ---
             img_lq = val_data['lq'].to(device)
             img_gt = val_data['gt'].to(device)
-            
+
             # --- 推理 ---
             output = model(img_lq)
-            
+
             # --- 转图片 ---
-            visuals_sr = tensor2img([output]) 
+            visuals_sr = tensor2img([output])
             visuals_gt = tensor2img([img_gt])
-            
+
             # --- 算分 ---
             batch_psnr = 0.0
             batch_ssim = 0.0
             n_imgs = 0
-            
+
             for sr, gt in zip(visuals_sr, visuals_gt):
                 current_psnr = calculate_psnr(sr, gt, crop_border=0, test_y_channel=False)
                 current_ssim = calculate_ssim(sr, gt, crop_border=0, test_y_channel=False)
-                
+
                 total_psnr += current_psnr
                 total_ssim += current_ssim
-                
+
                 batch_psnr += current_psnr
                 batch_ssim += current_ssim
                 count += 1
                 n_imgs += 1
-            
+
             # --- 3. 实时更新进度条右侧的小尾巴 ---
             # 这样你就能看到当前跑出来的平均分是多少
             current_avg_psnr = total_psnr / count
             current_avg_ssim = total_ssim / count
-            
+
             # 显示格式：PSNR: 32.50 | SSIM: 0.9812
             pbar.set_postfix({
                 'PSNR': f'{current_avg_psnr:.2f}',
@@ -115,8 +115,8 @@ def validate_quant(model, dataloader, num_batches=None):
 
     avg_psnr = total_psnr / count if count > 0 else 0
     avg_ssim = total_ssim / count if count > 0 else 0
-    
-    
+
+
     return avg_psnr, avg_ssim
 
 
@@ -139,7 +139,7 @@ def main():
     # 创建训练集和测试集的数据加载器
     train_loader = None
     test_loaders = []
-    
+
     for phase, dataset_opt in sorted(opt['datasets'].items()):
         # 明确区分训练集和测试集
         if 'train' in phase:
@@ -168,11 +168,11 @@ def main():
             logger.info(
                 f"Number of test images in {dataset_opt['name']}: {len(test_set)}")
             test_loaders.append(test_loader)
-    
+
     # 确保有训练数据加载器用于校准
     if train_loader is None:
         raise ValueError("未找到训练集配置！量化校准需要训练集数据。")
-    
+
     # 确保有测试数据加载器用于验证
     if len(test_loaders) == 0:
         raise ValueError("未找到测试集配置！需要测试集进行验证。")
@@ -201,14 +201,14 @@ def main():
     # wq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse'}
     # aq_params = {'n_bits': 16, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse', 'leaf_param': True}
     # wq_ln_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse'}
-        
+
 
     qnn = QuantModel(model=nafcnn, weight_quant_params=wq_params, act_quant_params=aq_params,wq_ln_params=wq_ln_params,
                      enc_blk_nums=opt['network_g']["enc_blk_nums"],middle_blk_num=1,dec_blk_nums=opt['network_g']["dec_blk_nums"])
     qnn.cuda()
     qnn.eval()
     qnn.set_quant_state(True, False)
-    # 怎么 用这个test数据 输入是咋样的 这个是initial 
+    # 怎么 用这个test数据 输入是咋样的 这个是initial
     print('start load train data 128 patches')
     # 使用训练集进行量化校准（而不是测试集）
     cali_data = get_train_samples_tensor(train_loader, num_samples=128)
@@ -218,7 +218,7 @@ def main():
     print('start init quantModule and cal delta')
     with torch.no_grad():
         # 1. 拿到低质量图 (lq)，这是量化校准的输入 初始化
-        input_tensor = cali_data[:32].cuda() 
+        input_tensor = cali_data[:32].cuda()
         qnn.show_pbar = True
         print("=== 开始初始化量化参数 (Observer) ===")
         # _ = qnn(input_tensor.to(device)).to(device) # 你原来的代码
@@ -241,6 +241,11 @@ def main():
         """
         for name, module in model.named_children():
             if isinstance(module, QuantModule):
+                #add 无weight的跳连线 跳过weight的训练
+                if module.org_weight is None and not kwargs.get("act_quant", False):
+                    print('Ignore weight reconstruction of weightless add {}'.format(name))
+                    continue
+
                 if module.ignore_reconstruction is True:
                     print('Ignore reconstruction of layer {}'.format(name))
                     continue
@@ -260,16 +265,16 @@ def main():
     # Start calibration
     recon_model(qnn)
     qnn.set_quant_state(weight_quant=True, act_quant=False)
-    
+
     # 在 recon_model(qnn) 运行的过程中，为了逐层优化（reconstruction），代码内部会频繁地切换不同层或 block 的状态。
     #所以得统一set一下
     #这里写 评价指标 psnr
     print("\n✅ Validation Result -> PSNR: {:.4f}, SSIM: {:.4f}\n".format(*validate_quant(qnn,test_loaders[0],num_batches=500)))
-    save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_0620"
+    save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_0624_float_add"
     os.makedirs(save_dir, exist_ok=True)
 
 
-    save_filename = f"qnafnet_w8a32_iter{kwargs['iters']}_0620.pth"
+    save_filename = f"qnafnet_w8a32_iter{kwargs['iters']}_0624.pth"
     save_path = osp.join(save_dir, save_filename)
     # 注意：我们要保存 qnn 的 state_dict，因为它包含了优化后的权重 AND 量化参数(alpha/delta)
     torch.save(qnn.state_dict(), save_path)
@@ -286,14 +291,15 @@ def main():
         kwargs = dict(cali_data=cali_data, iters=2500, act_quant=True, opt_mode='mse', lr=4e-4, p=2.4)
         recon_model(qnn)
         qnn.set_quant_state(weight_quant=True, act_quant=True)
-        # print('Full quantization (W{}A{}) accuracy: {}'.format(8, 8,
-        # validate_model(test_loader, qnn)))
-        # save_filename = f"qnafnet_w8a8_final.pth"
-        save_filename = f"qnafnet_w8a16_final.pth"
+        print("\n=== Start full W8A8 validation on full test set ===")
+        psnr, ssim = validate_quant(qnn, test_loaders[0])
+        print("\n✅ W8A8 Full Test Result -> PSNR: {:.4f}, SSIM: {:.4f}\n".format(psnr, ssim))
+
+        save_filename = f"qnafnet_w8a8_final.pth"
         save_path = osp.join(save_dir, save_filename)
         torch.save(qnn.state_dict(), save_path)
         logger.info(f"Full Quantized Model saved to {save_path}")
-        print(f"🎉🎉 全量化模型(W8A16)已保存: {save_path}")
+        print(f"🎉🎉 全量化模型(W8A8)已保存: {save_path}")
 
 if __name__ == '__main__':
     main()

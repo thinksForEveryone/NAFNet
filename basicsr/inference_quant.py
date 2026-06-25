@@ -60,7 +60,7 @@ class Image_grids:
         self.original_size = (b, c, h, w)
 
         assert b == 1
-        
+
         #adaptive step_i, step_j
         num_row = (h - 1) // self.crop_size_h + 1
         num_col = (w - 1) // self.crop_size_w + 1
@@ -90,14 +90,14 @@ class Image_grids:
                     j = w - self.crop_size_w
                     last_j = True
                 parts_lq.append(data['lq'][:, :, i // scale :(i + self.crop_size_h) // scale, j // scale:(j + self.crop_size_w) // scale])
-                
+
                 idxes.append({'i': i, 'j': j})
                 j = j + step_j
             i = i + step_i
 
         self.idxes = idxes
         return torch.cat(parts_lq, dim=0)
-        
+
 
     def grids_inverse(self,outs):
         preds = torch.zeros(self.original_size).to('cuda')
@@ -123,20 +123,20 @@ class Image_grids:
 def validate_quant(model, dataloader, num_batches=None):
     model.eval()
     device = next(model.parameters()).device
-    
+
     # --- 1. 初始化累加器 ---
     total_psnr = 0.0
     total_ssim = 0.0
     count = 0  # 记录处理了多少张图
-    
+
     total_iters = len(dataloader)
     if num_batches is not None:
         total_iters = min(total_iters, num_batches)
-    
+
     print(f"正在计算 PSNR/SSIM (快速模式)...")
     # skipped_dataloader = islice(enumerate(dataloader), 128, None)
     pbar = tqdm(enumerate(dataloader), total=total_iters, desc="Validating", unit="batch")
-    
+
     with torch.no_grad():
         for idx, val_data in pbar:
             if isinstance(val_data, tuple):
@@ -146,7 +146,7 @@ def validate_quant(model, dataloader, num_batches=None):
             #切割图片
             # image_factory = Image_grids()
             # val_data['lq'] = image_factory.grids(val_data)
-            
+
             img_lq = val_data['lq'].to(device)
             img_gt = val_data['gt'].to(device)
             # print(img_lq.shape)
@@ -157,17 +157,17 @@ def validate_quant(model, dataloader, num_batches=None):
             # --- 2. 这里的列表 [] 其实可以去掉，直接传 tensor 即可 ---
             # 如果 batch_size > 1，这里需要小心，tensor2img 可能会把它们拼成一张大图
             # 建议验证时 batch_size 设为 1
-            visuals_sr = tensor2img(output) 
+            visuals_sr = tensor2img(output)
             visuals_gt = tensor2img(img_gt)
-            
+
             current_psnr = calculate_psnr(visuals_sr, visuals_gt, crop_border=0, test_y_channel=False)
             current_ssim = calculate_ssim(visuals_sr, visuals_gt, crop_border=0, test_y_channel=False)
-            
+
             # --- 3. 核心修正：累加 ---
             total_psnr += current_psnr
             total_ssim += current_ssim
             count += 1
-            
+
             # 进度条显示当前的平均分，而不是瞬时分，更有参考意义
             pbar.set_postfix({
                 'Avg_PSNR': f'{total_psnr / count:.4f}',
@@ -179,12 +179,12 @@ def validate_quant(model, dataloader, num_batches=None):
     # --- 4. 计算并返回平均值 ---
     if count == 0:
         return 0, 0
-        
+
     avg_psnr = total_psnr / count
     avg_ssim = total_ssim / count
-    
+
     print(f"\n验证完成! 平均 PSNR: {avg_psnr:.4f}, 平均 SSIM: {avg_ssim:.4f}")
-    
+
     return avg_psnr, avg_ssim
 
 
@@ -201,7 +201,8 @@ def main():
         opt['manual_seed'] = seed
     set_random_seed(seed + opt['rank'])
     # opt = parse_options(is_train=False)
-    MODEL_PATH = "/home/cht/NAFNet/NAFNetMain/experiments/NAFNet-GoPro-width32-quant_archived_20260616_142934/qnafnet_w8a8_final.pth" # 你的最终权重路径
+    MODEL_PATH = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_0624_test_no_addblock/qnafnet_w8a8_final.pth" # 你的最终权重路径
+    DISABLE_ADD_BLOCK_ACT_QUANT = True  # 临时对比旧 no_addblock checkpoint；正式新模型改 False
     torch.backends.cudnn.benchmark = True
     # torch.backends.cudnn.deterministic = True
 
@@ -218,7 +219,7 @@ def main():
     # 创建训练集和测试集的数据加载器
     train_loader = None
     test_loaders = []
-    
+
     for phase, dataset_opt in sorted(opt['datasets'].items()):
         # 明确区分训练集和测试集
         if 'train' in phase:
@@ -247,13 +248,13 @@ def main():
             logger.info(
                 f"Number of test images in {dataset_opt['name']}: {len(test_set)}")
             test_loaders.append(test_loader)
-    
+
     # 确保有训练数据加载器用于校准（如果需要）
     if train_loader is None and len(test_loaders) > 0:
         # 如果没有训练集，使用测试集（但会打印警告）
         logger.warning("未找到训练集配置，将使用测试集进行校准（不推荐）")
         train_loader = test_loaders[0]
-    
+
     # 确保有测试数据加载器用于验证
     if len(test_loaders) == 0:
         raise ValueError("未找到测试集配置！需要测试集进行验证。")
@@ -278,7 +279,7 @@ def main():
 
     qnn = QuantModel(model=nafcnn, weight_quant_params=wq_params, act_quant_params=aq_params,wq_ln_params=wq_ln_params,
                      enc_blk_nums=opt['network_g']["enc_blk_nums"],middle_blk_num=1,dec_blk_nums=opt['network_g']["dec_blk_nums"])
-    
+
     for name, module in qnn.named_modules():
         if isinstance(module, UniformAffineQuantizer):
             module.layer_name = name
@@ -288,7 +289,7 @@ def main():
     print(f"3. 加载权重: {MODEL_PATH}")
     if not os.path.exists(MODEL_PATH):
         raise FileNotFoundError(f"找不到模型文件: {MODEL_PATH}")
-    
+
     # 注意：inference_quant.py 只需要加载已经量化好的模型，不需要校准数据
     # 这里只是为了初始化模型结构，使用一个样本即可
     cali_data = get_train_samples_tensor(train_loader, num_samples=1)
@@ -299,13 +300,23 @@ def main():
     # qnn.set_quant_state(weight_quant=True, act_quant=True)
     # with torch.no_grad():
     #     # 1. 拿到低质量图 (lq)，这是量化校准的输入 初始化
-    #     input_tensor = cali_data.cuda() 
+    #     input_tensor = cali_data.cuda()
     #     qnn.show_pbar = True
     #     print("=== 开始初始化量化参数 (Observer) ===")
     #     # _ = qnn(input_tensor.to(device)).to(device) # 你原来的代码
     #     _ = qnn(input_tensor.to(device))
     #     qnn.show_pbar = False
-    qnn.set_quant_state(weight_quant=True, act_quant=True,forward_enable=True)
+    qnn.set_quant_state(weight_quant=True, act_quant=True)
+    #把weight改一下
+    for m in qnn.modules():
+        if isinstance(m, QuantModule) and m.org_weight is not None:
+            m.weight_quantizer = AdaRoundQuantizer(
+                uaq=m.weight_quantizer,
+                weight_tensor=m.org_weight.data,
+                round_mode='learned_hard_sigmoid'
+            )
+            # m.weight_quantizer.soft_targets = False
+
     checkpoint = torch.load(MODEL_PATH, map_location='cuda')
 
 
@@ -319,7 +330,7 @@ def main():
             # parent_keys = ['intro', 'weight_quantizer'], attr_name = 'alpha'
             parts = key.split('.')
             parent_keys, attr_name = parts[:-1], parts[-1]
-            
+
             # 顺藤摸瓜找到那个对应的 quantizer 实例
             module = qnn
             for pk in parent_keys:
@@ -333,9 +344,23 @@ def main():
                 module.register_buffer(attr_name, torch.zeros_like(value))
 
 
-    
-    qnn.load_state_dict(checkpoint, strict=True)   
-    
+
+    qnn.load_state_dict(checkpoint, strict=True)
+
+    # Older checkpoints do not contain the final image skip-add activation scale.
+    # If it is missing, keep that final add in float to avoid delta=None during inference.
+    if hasattr(qnn, "add") and qnn.add.act_quantizer.delta is None:
+        print("WARNING: add.act_quantizer.delta is missing; disable final add activation quantization.")
+        qnn.add.disable_act_quant = True
+
+    if DISABLE_ADD_BLOCK_ACT_QUANT:
+        cnt = 0
+        for name, m in qnn.named_modules():
+            if isinstance(m, QuantModule) and "add_block" in name:
+                m.disable_act_quant = True
+                cnt += 1
+        print(f"WARNING: disabled activation quantization for {cnt} add_block modules.")
+
     qnn.cuda()
     qnn.eval()
 
