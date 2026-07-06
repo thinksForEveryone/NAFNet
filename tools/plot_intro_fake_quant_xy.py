@@ -1,3 +1,4 @@
+import argparse
 import sys
 from pathlib import Path
 
@@ -172,10 +173,9 @@ def draw_xy_figure(items, out_path):
     cv2.imwrite(str(out_path), canvas)
 
 
-def main():
-    opt = parse(str(OPT_PATH), is_train=False)
-    opt["dist"] = False
-    sample_name, lq, _ = first_val_sample(opt)
+def run_index(opt, index):
+    sample_name, lq, _ = first_val_sample(opt, index=index)
+    print(f"Process validation index {index}: {sample_name}")
 
     print("Run float intro")
     float_model = load_float_model(opt)
@@ -209,6 +209,23 @@ def main():
     out = OUT_DIR / f"{sample_name}_intro_fake_quant_xy.png"
     draw_xy_figure(items, out)
     print("saved", out)
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Plot intro fake-quant mappings for selected GoPro validation images")
+    parser.add_argument(
+        "--indices",
+        nargs="+",
+        type=int,
+        default=[0],
+        help="Validation dataset indices to process, for example: --indices 0 10 100")
+    args = parser.parse_args()
+
+    opt = parse(str(OPT_PATH), is_train=False)
+    opt["dist"] = False
+    for index in args.indices:
+        run_index(opt, index)
 
 
 if __name__ == "__main__":

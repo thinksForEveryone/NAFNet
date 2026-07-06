@@ -137,7 +137,7 @@ def load_quant_model(opt, ckpt_path: Path, aq_bits: int, two_level: bool):
     return model
 
 
-def first_val_sample(opt):
+def first_val_sample(opt, index=0):
     val_opt = None
     for phase, dataset_opt in sorted(opt['datasets'].items()):
         if 'train' not in phase:
@@ -147,7 +147,9 @@ def first_val_sample(opt):
         raise RuntimeError('No val dataset found in options')
     val_opt['phase'] = 'val'
     dataset = create_dataset(val_opt)
-    data = dataset[0]
+    if index < 0 or index >= len(dataset):
+        raise IndexError(f'Validation index {index} is outside [0, {len(dataset) - 1}]')
+    data = dataset[index]
     lq = data['lq'].unsqueeze(0).cuda()
     gt = data['gt'].unsqueeze(0).cuda()
     name = Path(data.get('lq_path', 'sample_000')).stem
