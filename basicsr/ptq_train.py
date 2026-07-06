@@ -121,7 +121,17 @@ def validate_quant(model, dataloader, num_batches=None):
 
 
 
-def main():
+def parse_cli_args():
+    parser = argparse.ArgumentParser(description='NAFNet post-training quantization')
+    parser.add_argument(
+        '--act-quant-mode',
+        choices=('uniform', 'two_level'),
+        default='two_level',
+        help='Activation quantization format (default: two_level)')
+    return parser.parse_args()
+
+
+def main(act_quant_mode,model_save_dir,model_date, aq_bits,wq_bits):
     # parse options, set distributed setting, set ramdom seed
     opt = parse('options/test/GoPro/NAFNet-width32-quant.yml')
     torch.backends.cudnn.benchmark = True
@@ -194,8 +204,15 @@ def main():
 
     # build quantization parameters
     # 对称有符号量化：symmetric=True, zero_point=0, 量化范围 [-127, 127]
-    wq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse'}
-    aq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse', 'leaf_param': True}
+    wq_params = {'n_bits': wq_bits, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse'}
+    aq_params = {
+        'n_bits': aq_bits,
+        'symmetric': True,
+        'channel_wise': False,
+        'scale_method': 'mse',
+        'leaf_param': True,
+        'two_level': act_quant_mode == 'two_level'
+    }
     wq_ln_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse'}
 
     # wq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse'}
@@ -203,6 +220,7 @@ def main():
     # wq_ln_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse'}
 
 
+    logger.info(f'Activation quantization mode: {act_quant_mode}')
     qnn = QuantModel(model=nafcnn, weight_quant_params=wq_params, act_quant_params=aq_params,wq_ln_params=wq_ln_params,
                      enc_blk_nums=opt['network_g']["enc_blk_nums"],middle_blk_num=1,dec_blk_nums=opt['network_g']["dec_blk_nums"])
     qnn.cuda()
@@ -270,11 +288,11 @@ def main():
     #所以得统一set一下
     #这里写 评价指标 psnr
     print("\n✅ Validation Result -> PSNR: {:.4f}, SSIM: {:.4f}\n".format(*validate_quant(qnn,test_loaders[0],num_batches=500)))
-    save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_0624_float_add"
+    save_dir = model_save_dir
     os.makedirs(save_dir, exist_ok=True)
 
 
-    save_filename = f"qnafnet_w8a32_iter{kwargs['iters']}_0624.pth"
+    save_filename = f"qnafnet_w8a32_iter{kwargs['iters']}_"+model_date+".pth"
     save_path = osp.join(save_dir, save_filename)
     # 注意：我们要保存 qnn 的 state_dict，因为它包含了优化后的权重 AND 量化参数(alpha/delta)
     torch.save(qnn.state_dict(), save_path)
@@ -295,11 +313,20 @@ def main():
         psnr, ssim = validate_quant(qnn, test_loaders[0])
         print("\n✅ W8A8 Full Test Result -> PSNR: {:.4f}, SSIM: {:.4f}\n".format(psnr, ssim))
 
-        save_filename = f"qnafnet_w8a8_final.pth"
+        save_filename = f"qnafnet_w8a8_{act_quant_mode}_{model_date}.pth"
         save_path = osp.join(save_dir, save_filename)
         torch.save(qnn.state_dict(), save_path)
         logger.info(f"Full Quantized Model saved to {save_path}")
         print(f"🎉🎉 全量化模型(W8A8)已保存: {save_path}")
 
 if __name__ == '__main__':
-    main()
+    act_quant_mode = 'uniform'
+    # act_quant_mode = 'two_level'
+    model_date = "0705_w4a8_addBlock"
+    wq_bits = 4
+    aq_bits = 8
+
+    model_save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_"+model_date
+
+    main(act_quant_mode=act_quant_mode,model_save_dir=model_save_dir,model_date=model_date,
+         wq_bits=wq_bits,aq_bits=aq_bits)

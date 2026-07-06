@@ -42,11 +42,19 @@ class NAFQuantBlock(BaseQuantBlock):
         self.conv1 = QuantModule(NAFBlock.conv1, weight_quant_params, act_quant_params)
         self.conv2 = QuantModule(NAFBlock.conv2, weight_quant_params, act_quant_params)
         self.conv3 = QuantModule(NAFBlock.conv3, weight_quant_params, act_quant_params)
-        self.sg = NAFBlock.sg
+        sg_dict_1 = {"type": "sampleGate", "weight_param": None}
+        self.sg1 = QuantModule(sg_dict_1, weight_quant_params, act_quant_params)
+        sg_dict_2 = {"type": "sampleGate", "weight_param": None}
+        self.sg2 = QuantModule(sg_dict_2, weight_quant_params, act_quant_params)
 
+        avgpool_dict = {
+            "type": "avgpool",
+            "weight_param": None,
+            "pool_module": NAFBlock.sca[0],
+        }
         self.sca = nn.Sequential(
-            NAFBlock.sca[0],                                                          #avgpool2d
-            QuantModule(NAFBlock.sca[1], weight_quant_params, act_quant_params)       #conv2d
+            QuantModule(avgpool_dict, weight_quant_params, act_quant_params),
+            QuantModule(NAFBlock.sca[1], weight_quant_params, act_quant_params),
         )
 
         self.conv4 = QuantModule(NAFBlock.conv4, weight_quant_params, act_quant_params)
@@ -64,6 +72,10 @@ class NAFQuantBlock(BaseQuantBlock):
         "type": "add", "weight_param": NAFBlock.gamma}
         self.add_block2 = QuantModule(add_dict2, weight_quant_params,act_quant_params)
 
+        mul_dict = {
+        "type": "mul_att", "weight_param": None}
+        self.mul_att = QuantModule(mul_dict, weight_quant_params,act_quant_params)
+
     def forward(self, inp):
         x = inp
 
@@ -71,8 +83,8 @@ class NAFQuantBlock(BaseQuantBlock):
 
         x = self.conv1(x)
         x = self.conv2(x)  #深度卷积
-        x = self.sg(x)
-        x = x * self.sca(x)
+        x = self.sg1(x)
+        x = self.mul_att([x, self.sca(x)]) # x * self.sca(x)
         x = self.conv3(x)  #点卷积
 
         x = self.dropout1(x)
@@ -80,7 +92,7 @@ class NAFQuantBlock(BaseQuantBlock):
         # y = inp + x * self.beta(x)
         y = self.add_block1([inp, x])
         x = self.conv4(self.norm2(y))
-        x = self.sg(x)
+        x = self.sg2(x)
         x = self.conv5(x)
 
         x = self.dropout2(x)

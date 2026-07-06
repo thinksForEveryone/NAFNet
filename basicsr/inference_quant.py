@@ -189,7 +189,17 @@ def validate_quant(model, dataloader, num_batches=None):
 
 
 
-def main():
+def parse_cli_args():
+    parser = argparse.ArgumentParser(description='NAFNet quantized inference')
+    parser.add_argument(
+        '--act-quant-mode',
+        choices=('uniform', 'two_level'),
+        default='two_level',
+        help='Must match the mode used during PTQ training (default: two_level)')
+    return parser.parse_args()
+
+
+def main(args):
     # parse options, set distributed setting, set ramdom seed
     opt = parse('/home/cht/NAFNet/NAFNetMain/options/test/GoPro/NAFNet-width32-quant.yml')
     opt['dist'] = False
@@ -274,7 +284,15 @@ def main():
     # build quantization parameters
     # 对称有符号量化：symmetric=True, zero_point=0, 量化范围 [-127, 127]
     wq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse','inited': True}
-    aq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse', 'leaf_param': True,'inited': True}
+    aq_params = {
+        'n_bits': 8,
+        'symmetric': True,
+        'channel_wise': False,
+        'scale_method': 'mse',
+        'leaf_param': True,
+        'inited': True,
+        'two_level': args.act_quant_mode == 'two_level'
+    }
     wq_ln_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse','inited': True}
 
     qnn = QuantModel(model=nafcnn, weight_quant_params=wq_params, act_quant_params=aq_params,wq_ln_params=wq_ln_params,
@@ -369,8 +387,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
-
+    main(parse_cli_args())
 
 
 

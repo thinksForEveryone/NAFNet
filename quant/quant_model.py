@@ -161,8 +161,4 @@ class QuantModel(nn.Module):
 
     # 禁用输出量化
     def disable_network_output_quantization(self):
-        module_list = []
-        for m in self.modules():
-            if isinstance(m, QuantModule):
-                module_list += [m]
-        module_list[-1].disable_act_quant = True
+        self.add.disable_act_quant = True

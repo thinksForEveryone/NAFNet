@@ -42,7 +42,7 @@ def block_reconstruction(model: QuantModel, block: BaseQuantBlock, cali_data: to
     if not act_quant:
         # Replace weight quantizer to AdaRoundQuantizer
         for name, module in block.named_modules():
-            if isinstance(module, QuantModule):
+            if isinstance(module, QuantModule) and module.org_weight is not None:
                 module.weight_quantizer = AdaRoundQuantizer(uaq=module.weight_quantizer, round_mode=round_mode,
                                                             weight_tensor=module.org_weight.data)
                 module.weight_quantizer.soft_targets = True
@@ -50,7 +50,7 @@ def block_reconstruction(model: QuantModel, block: BaseQuantBlock, cali_data: to
         # Set up optimizer
         opt_params = []
         for name, module in block.named_modules():
-            if isinstance(module, QuantModule):
+            if isinstance(module, QuantModule) and module.org_weight is not None:
                 opt_params += [module.weight_quantizer.alpha]
         optimizer = torch.optim.Adam(opt_params)
         scheduler = None
@@ -103,7 +103,7 @@ def block_reconstruction(model: QuantModel, block: BaseQuantBlock, cali_data: to
 
     # Finish optimization, use hard rounding.
     for name, module in block.named_modules():
-        if isinstance(module, QuantModule):
+        if isinstance(module, QuantModule) and isinstance(module.weight_quantizer, AdaRoundQuantizer):
             module.weight_quantizer.soft_targets = False
 
     # Reset original activation function
@@ -164,7 +164,7 @@ class LossFunction:
         elif self.round_loss == 'relaxation':
             round_loss = 0
             for name, module in self.block.named_modules():
-                if isinstance(module, QuantModule):
+                if isinstance(module, QuantModule) and isinstance(module.weight_quantizer, AdaRoundQuantizer):
                     round_vals = module.weight_quantizer.get_soft_targets()
                     round_loss += self.weight * (1 - ((round_vals - .5).abs() * 2).pow(b)).sum()
         else:

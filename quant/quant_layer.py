@@ -33,7 +33,7 @@ def lp_loss(pred, tgt, p=2.0, reduction='none'):
 #n_bits symmetric channel_wise scale_method leaf_param
 class UniformAffineQuantizer(nn.Module):
     def __init__(self, n_bits: int=8, symmetric: bool=False,channel_wise: bool=False,scale_method: str='max',
-                 leaf_param: bool=False,inited:bool=False):
+                 leaf_param: bool=False,inited:bool=False,two_level:bool=False):
         super(UniformAffineQuantizer,self).__init__()
         self.n_bits = n_bits
 
@@ -50,6 +50,7 @@ class UniformAffineQuantizer(nn.Module):
         self.channel_wise = channel_wise
         self.scale_method = scale_method
         self.leaf_param = leaf_param
+        self.two_level = two_level
     def forward(self, x: torch.Tensor):
 
         if self.inited is False:
@@ -66,8 +67,7 @@ class UniformAffineQuantizer(nn.Module):
         # 对称量化：zero_point = 0，直接除以 delta
 
 
-        # x_int = round_ste(x / self.delta)
-        if self.leaf_param:
+        if self.two_level:
             max_activation = self.delta*(self.n_levels//2-1)
             mask_R1 =  (x > -max_activation / 4) & (x < max_activation / 4)
             mask_R2 = ~mask_R1
@@ -80,12 +80,10 @@ class UniformAffineQuantizer(nn.Module):
         x_quant = torch.clamp(x_int, -(self.n_levels // 2 - 1), self.n_levels // 2 - 1)
 
 
-        if self.leaf_param:
+        if self.two_level:
             x_dequant = mask_R2 * x_quant*self.delta + mask_R1*(x_quant*self.delta/4)
         else:
             x_dequant = x_quant * self.delta
-        # 对称量化：直接乘以 delta，不需要减 zero_point
-        # x_dequant = x_quant * self.delta
         return x_dequant
 
     def init_quantization_scale(self, x: torch.Tensor, channel_wise: bool = False):
@@ -172,7 +170,7 @@ class UniformAffineQuantizer(nn.Module):
 
     def extra_repr(self):
         s = 'bit={n_bits}, scale_method={scale_method}, symmetric={sym}, channel_wise={channel_wise},' \
-            ' leaf_param={leaf_param}'
+            ' leaf_param={leaf_param}, two_level={two_level}'
         return s.format(**self.__dict__)
 
 
@@ -202,7 +200,11 @@ class QuantModule(nn.Module):
             self.fwd_funcs = F.layer_norm
 
         elif isinstance(org_module, dict):
-            self.mode = 'add'
+            self.mode = org_module["type"]
+            if self.mode == "avgpool":
+                self.pool_module = org_module["pool_module"]
+            elif self.mode not in {"add", "sampleGate","mul_att"}:
+                raise ValueError(f"Unsupported functional module mode: {self.mode}")
         else:
             raise ValueError(f"Unsupported module type: {type(org_module)}")
 
@@ -266,6 +268,8 @@ class QuantModule(nn.Module):
             x = input.permute(0, 2, 3, 1)
             out = self.fwd_funcs(x, (weight.shape[0],), weight, bias, self.fwd_kwargs['eps'])
             out = out.permute(0, 3, 1, 2)
+
+
         ############# n_level=256 ########################
         elif self.mode == "add":  ##beta gamma
             res_line, main_line = input
@@ -273,6 +277,17 @@ class QuantModule(nn.Module):
                 out = res_line + main_line
             else:
                 out = res_line + main_line * weight
+
+        elif self.mode == "avgpool":
+            out = self.pool_module(input)
+
+        elif self.mode == "sampleGate":
+            x1, x2 = input.chunk(2, dim=1)
+            out = x1 * x2
+
+        elif self.mode == "mul_att":
+            x1, x2 = input
+            out = x1 * x2
 
         else:  # conv
             out = self.fwd_funcs(input, weight, bias, **self.fwd_kwargs)
@@ -291,7 +306,6 @@ class QuantModule(nn.Module):
         #     self.weight_quantizer = AdaRoundQuantizer(uaq=self.weight_quantizer, round_mode='learned_hard_sigmoid',
         #                                             weight_tensor=self.org_weight.data)
         #     self.weight_quantizer.soft_targets = False
-
 
 
 
