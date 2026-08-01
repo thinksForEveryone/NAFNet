@@ -48,6 +48,32 @@ def create_lmdb_for_reds():
     img_path_list, keys = prepare_keys(folder_path, 'jpg')
     make_lmdb_from_imgs(folder_path, lmdb_path, img_path_list, keys)
 
+def create_lmdb_for_denoise():
+    folder_path = '/home/cht/NAFNet/NAFNetMain/datasets/denoising/train/noisy_crops'
+    lmdb_path = '/home/cht/NAFNet/NAFNetMain/datasets/denoising/train/noisy_crops.lmdb'
+
+    img_path_list, keys = prepare_keys(folder_path, 'png')
+    make_lmdb_from_imgs(folder_path, lmdb_path, img_path_list, keys)
+
+    folder_path = '/home/cht/NAFNet/NAFNetMain/datasets/denoising/train/gt_crops'
+    lmdb_path = '/home/cht/NAFNet/NAFNetMain/datasets/denoising/train/gt_crops.lmdb'
+
+    img_path_list, keys = prepare_keys(folder_path, 'png')
+    make_lmdb_from_imgs(folder_path, lmdb_path, img_path_list, keys)
+
+    folder_path = '/home/cht/NAFNet/NAFNetMain/datasets/tmp/gt'
+    lmdb_path = '/home/cht/NAFNet/NAFNetMain/datasets/tmp/target.lmdb'
+
+    img_path_list, keys = prepare_keys(folder_path, 'png')
+    make_lmdb_from_imgs(folder_path, lmdb_path, img_path_list, keys)
+
+    folder_path = '/home/cht/NAFNet/NAFNetMain/datasets/tmp/input'
+    lmdb_path = '/home/cht/NAFNet/NAFNetMain/datasets/tmp/input.lmdb'
+
+    img_path_list, keys = prepare_keys(folder_path, 'png')
+    make_lmdb_from_imgs(folder_path, lmdb_path, img_path_list, keys)
+
+
 
 def create_lmdb_for_gopro():
     folder_path = './datasets/GoPro/train/blur_crops'

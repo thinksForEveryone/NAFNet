@@ -1,0 +1,53 @@
+# ------------------------------------------------------------------------
+# Denoising sigma=50 test config for NAFNet
+# ------------------------------------------------------------------------
+# general settings
+name: NAFNet-Denoise-sigma50-width32-test
+model_type: ImageRestorationModel
+scale: 1
+num_gpu: 1
+manual_seed: 10
+
+# dataset and data loader settings
+datasets:
+  test:
+    name: denoise-test
+    type: PairedImageDataset
+    dataroot_gt: ./datasets/denoising/test/target.lmdb
+    dataroot_lq: ./datasets/denoising/test/input.lmdb
+    io_backend:
+      type: lmdb
+
+# network structures
+network_g:
+  type: NAFNetLocal
+  width: 32
+  enc_blk_nums: [1, 1, 1, 28]
+  middle_blk_num: 1
+  dec_blk_nums: [1, 1, 1, 1]
+
+# path
+path:
+  pretrain_network_g: ./experiments/NAFNet-Denoise-sigma50-width32/models/net_g_latest.pth
+  strict_load_g: true
+  resume_state: ~
+
+# validation settings
+val:
+  save_img: true
+  grids: false
+
+  metrics:
+    psnr:
+      type: calculate_psnr
+      crop_border: 0
+      test_y_channel: false
+    ssim:
+      type: calculate_ssim
+      crop_border: 0
+      test_y_channel: false
+
+# dist training settings
+dist_params:
+  backend: nccl
+  port: 29500

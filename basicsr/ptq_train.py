@@ -90,19 +90,21 @@ def validate_quant(model, dataloader, num_batches=None):
             for sr, gt in zip(visuals_sr, visuals_gt):
                 current_psnr = calculate_psnr(sr, gt, crop_border=0, test_y_channel=False)
                 current_ssim = calculate_ssim(sr, gt, crop_border=0, test_y_channel=False)
+                if np.isfinite(current_psnr):
+                    total_psnr += current_psnr
+                    total_ssim += current_ssim
 
-                total_psnr += current_psnr
-                total_ssim += current_ssim
-
-                batch_psnr += current_psnr
-                batch_ssim += current_ssim
-                count += 1
-                n_imgs += 1
+                    batch_psnr += current_psnr
+                    batch_ssim += current_ssim
+                    count += 1
+                    n_imgs += 1
 
             # --- 3. 实时更新进度条右侧的小尾巴 ---
             # 这样你就能看到当前跑出来的平均分是多少
-            current_avg_psnr = total_psnr / count
-            current_avg_ssim = total_ssim / count
+            current_avg_psnr = total_psnr / count if count > 0 else 0
+            current_avg_ssim = total_ssim / count if count > 0 else 0        
+            # current_avg_psnr = total_psnr / count
+            # current_avg_ssim = total_ssim / count
 
             # 显示格式：PSNR: 32.50 | SSIM: 0.9812
             pbar.set_postfix({
@@ -131,9 +133,9 @@ def parse_cli_args():
     return parser.parse_args()
 
 
-def main(act_quant_mode,model_save_dir,model_date, aq_bits,wq_bits):
+def main(yml_addr,act_quant_mode,model_save_dir,model_date, aq_bits,wq_bits):
     # parse options, set distributed setting, set ramdom seed
-    opt = parse('options/test/GoPro/NAFNet-width32-quant.yml')
+    opt = parse(yml_addr)
     torch.backends.cudnn.benchmark = True
     opt['dist'] = False
     # mkdir and initialize loggers
@@ -320,13 +322,16 @@ def main(act_quant_mode,model_save_dir,model_date, aq_bits,wq_bits):
         print(f"🎉🎉 全量化模型(W8A8)已保存: {save_path}")
 
 if __name__ == '__main__':
+    # yml_address = 'options/test/Denoise/NAFNet-width32-quant.yml'
+    yml_address = 'options/test/LowLight/NAFNet-width32-quant.yml'
     act_quant_mode = 'uniform'
     # act_quant_mode = 'two_level'
-    model_date = "0705_w4a8_addBlock"
-    wq_bits = 4
-    aq_bits = 8
+    # model_date = "denoise_sidd_w8a16_uniform_addBlock"
+    model_date = "LowLight_w8a16_uniform_addBlock"
+    wq_bits = 8
+    aq_bits = 16
 
-    model_save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_"+model_date
-
-    main(act_quant_mode=act_quant_mode,model_save_dir=model_save_dir,model_date=model_date,
+    # model_save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-denoise-width32-quant_"+model_date
+    model_save_dir = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-lowlight-width32-quant_"+model_date
+    main(yml_addr=yml_address,act_quant_mode=act_quant_mode,model_save_dir=model_save_dir,model_date=model_date,
          wq_bits=wq_bits,aq_bits=aq_bits)

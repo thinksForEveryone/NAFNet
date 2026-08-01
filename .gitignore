@@ -56,3 +56,16 @@ compare_report*.json
 # Quant experiment outputs
 experiments_quant/
 ptq_train_log/
+
+# Local generated analysis/data artifacts
+analysis_outputs/
+denoise_log/
+inference_log/
+tb_logger/
+/train/
+/train.zip
+*.out
+
+# Local backups/vendor downloads
+*.bak_*
+tools/gdown/

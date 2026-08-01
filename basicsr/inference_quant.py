@@ -164,14 +164,22 @@ def validate_quant(model, dataloader, num_batches=None):
             current_ssim = calculate_ssim(visuals_sr, visuals_gt, crop_border=0, test_y_channel=False)
 
             # --- 3. 核心修正：累加 ---
-            total_psnr += current_psnr
-            total_ssim += current_ssim
-            count += 1
+            if np.isfinite(current_psnr):
+                total_psnr += current_psnr
+                total_ssim += current_ssim
+
+                count += 1
+
+            # total_psnr += current_psnr
+            # total_ssim += current_ssim
+            # count += 1
 
             # 进度条显示当前的平均分，而不是瞬时分，更有参考意义
+            current_avg_psnr = total_psnr / count if count > 0 else 0
+            current_avg_ssim = total_ssim / count if count > 0 else 0
             pbar.set_postfix({
-                'Avg_PSNR': f'{total_psnr / count:.4f}',
-                'Avg_SSIM': f'{total_ssim / count:.4f}'
+                'Avg_PSNR': f'{current_avg_psnr:.4f}',
+                'Avg_SSIM': f'{current_avg_ssim:.4f}'
             })
 
     pbar.close()
@@ -199,9 +207,10 @@ def parse_cli_args():
     return parser.parse_args()
 
 
-def main(args):
+def main(yml_addr, model_path, act_quant_mode, disable_add_block_act_quant,
+         wq_bits, aq_bits):
     # parse options, set distributed setting, set ramdom seed
-    opt = parse('/home/cht/NAFNet/NAFNetMain/options/test/GoPro/NAFNet-width32-quant.yml')
+    opt = parse(yml_addr)
     opt['dist'] = False
     opt['rank'], opt['world_size'] = get_dist_info()
 
@@ -211,8 +220,6 @@ def main(args):
         opt['manual_seed'] = seed
     set_random_seed(seed + opt['rank'])
     # opt = parse_options(is_train=False)
-    MODEL_PATH = "/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-GoPro-width32-quant_0624_test_no_addblock/qnafnet_w8a8_final.pth" # 你的最终权重路径
-    DISABLE_ADD_BLOCK_ACT_QUANT = True  # 临时对比旧 no_addblock checkpoint；正式新模型改 False
     torch.backends.cudnn.benchmark = True
     # torch.backends.cudnn.deterministic = True
 
@@ -283,15 +290,15 @@ def main(args):
     seed_all()
     # build quantization parameters
     # 对称有符号量化：symmetric=True, zero_point=0, 量化范围 [-127, 127]
-    wq_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse','inited': True}
+    wq_params = {'n_bits': wq_bits, 'symmetric': True, 'channel_wise': True, 'scale_method': 'mse','inited': True}
     aq_params = {
-        'n_bits': 8,
+        'n_bits': aq_bits,
         'symmetric': True,
         'channel_wise': False,
         'scale_method': 'mse',
         'leaf_param': True,
         'inited': True,
-        'two_level': args.act_quant_mode == 'two_level'
+        'two_level': act_quant_mode == 'two_level'
     }
     wq_ln_params = {'n_bits': 8, 'symmetric': True, 'channel_wise': False, 'scale_method': 'mse','inited': True}
 
@@ -304,9 +311,9 @@ def main(args):
 
     #或者得先初始化一下？？
     # 3. 加载量化权重
-    print(f"3. 加载权重: {MODEL_PATH}")
-    if not os.path.exists(MODEL_PATH):
-        raise FileNotFoundError(f"找不到模型文件: {MODEL_PATH}")
+    print(f"3. 加载权重: {model_path}")
+    if not os.path.exists(model_path):
+        raise FileNotFoundError(f"找不到模型文件: {model_path}")
 
     # 注意：inference_quant.py 只需要加载已经量化好的模型，不需要校准数据
     # 这里只是为了初始化模型结构，使用一个样本即可
@@ -335,7 +342,7 @@ def main(args):
             )
             # m.weight_quantizer.soft_targets = False
 
-    checkpoint = torch.load(MODEL_PATH, map_location='cuda')
+    checkpoint = torch.load(model_path, map_location='cuda')
 
 
 # 1. 获取当前模型（空壳）里已有的 keys
@@ -371,7 +378,7 @@ def main(args):
         print("WARNING: add.act_quantizer.delta is missing; disable final add activation quantization.")
         qnn.add.disable_act_quant = True
 
-    if DISABLE_ADD_BLOCK_ACT_QUANT:
+    if disable_add_block_act_quant:
         cnt = 0
         for name, m in qnn.named_modules():
             if isinstance(m, QuantModule) and "add_block" in name:
@@ -387,7 +394,36 @@ def main(args):
 
 
 if __name__ == '__main__':
-    main(parse_cli_args())
+    # yml_address = 'options/test/LowLight/NAFNet-width32-quant.yml'
+    # model_path = '/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-lowlight-width32-quant_LowLight_w8a8_addBlock/qnafnet_w8a8_two_level_LowLight_w8a8_addBlock.pth'
+    # act_quant_mode = 'two_level'
+    # wq_bits = 8
+    # aq_bits = 8
 
+    yml_address = 'options/test/LowLight/NAFNet-width32-quant.yml'
+    model_path = '/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-lowlight-width32-quant_LowLight_w8a8_uniform_addBlock/qnafnet_w8a8_uniform_LowLight_w8a8_uniform_addBlock.pth'
+    act_quant_mode = 'uniform'
+    wq_bits = 8
+    aq_bits = 8
+
+
+    # yml_address = 'options/test/LowLight/NAFNet-width32-quant.yml'
+    # model_path = '/home/cht/NAFNet/NAFNetMain/experiments_quant/NAFNet-lowlight-width32-quant_LowLight_w8a16_uniform_addBlock/qnafnet_w8a8_uniform_LowLight_w8a16_uniform_addBlock.pth'
+    # act_quant_mode = 'uniform'
+    # wq_bits = 8
+    # aq_bits = 16
+
+
+
+    disable_add_block_act_quant = False
+
+
+
+    main(yml_addr=yml_address,
+         model_path=model_path,
+         act_quant_mode=act_quant_mode,
+         disable_add_block_act_quant=disable_add_block_act_quant,
+         wq_bits=wq_bits,
+         aq_bits=aq_bits)
 
 
